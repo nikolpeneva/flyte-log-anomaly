@@ -5,12 +5,15 @@ description = "ML pipeline for security log anomaly detection, orchestrated with
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
+    "drain3>=0.9.11",
     "pandas>=2.2",
+    "pyarrow>=26.0.1",
 ]
 
 [project.scripts]
 logad-download = "logad.data.download:main"
 logad-summary = "logad.data.summary:main"
+logad-parse = "logad.parsing.cli:main"
 
 [dependency-groups]
 dev = [

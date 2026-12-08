@@ -9,6 +9,7 @@ DATA_DIR = Path(os.environ.get("LOGAD_DATA_DIR", "data")).resolve()
 
 RAW_DIR = DATA_DIR / "raw"
 HDFS_DIR = RAW_DIR / "hdfs_v1"
+PROCESSED_DIR = DATA_DIR / "processed"
 
 HDFS_URL = "https://zenodo.org/records/8196385/files/HDFS_v1.zip?download=1"
 HDFS_ZIP = RAW_DIR / "HDFS_v1.zip"
