@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "drain3>=0.9.11",
+    "flytekit>=1.16.11",
     "pandas>=2.2",
     "pyarrow>=26.0.1",
     "scikit-learn>=1.9.1",
