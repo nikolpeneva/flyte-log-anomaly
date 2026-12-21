@@ -14,7 +14,6 @@ as a script, in a test and inside Flyte.
      train_model       event counts / TF-IDF + Isolation Forest -> model bundle
           |
      evaluate_model    precision, recall, F1, FPR, PR-AUC, ROC-AUC + Flyte Deck
-
 """
 
 from __future__ import annotations
@@ -35,20 +34,22 @@ from logad.model.evaluate import evaluate
 from logad.model.train import ModelBundle, load_bundle, save_bundle, train_isolation_forest
 from logad.parsing.drain import make_config, mine, save_miner, sequences_frame, templates_frame
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
 image = ImageSpec(
     name="logad",
     python_version="3.11",
-    registry=os.environ.get("LOGAD_REGISTRY", "localhost:30000"),
+    requirements=str(REPO_ROOT / "uv.lock"),
+    registry=os.environ.get("LOGAD_REGISTRY", "localhost:5050"),
     platform="linux/arm64",
-    packages=[
-        "drain3>=0.9.11",
-        "pandas>=2.2",
-        "pyarrow>=17",
-        "scikit-learn>=1.5",
-        "flytekit>=1.16",
-    ],
+    # flytekit's default uv (0.5.1) is too old to read a current uv.lock.
+    # Keep this at the same minor version as `uv --version` on the Mac.
+    builder_config={"uv_image": "ghcr.io/astral-sh/uv:0.11"},
 )
 
+# Bump this when the code of a task changes in a way that changes its output.
+# Flyte reuses a cached result only if the task name, cache_version and ALL
+# inputs are the same as in an earlier run.
 CACHE_VERSION = "1"
 
 
@@ -83,17 +84,12 @@ def _max_samples(value: str) -> int | float | str:
     container_image=image,
     cache=True,
     cache_version=CACHE_VERSION,
-    requests=Resources(cpu="1", mem="4Gi"),
+    requests=Resources(cpu="1", mem="2Gi"),
     limits=Resources(mem="8Gi"),
 )
 def parse_logs(
     log_file: FlyteFile, limit: int = 0, sim_th: float = 0.5
 ) -> tuple[pd.DataFrame, pd.DataFrame, FlyteFile]:
-    """Drain3 over the raw log. Returns (sequences, templates, drain3 state).
-    This is the slowest stage (minutes on the full file), so it is cached:
-    a second run with the same log, limit and sim_th returns immediately.
-    limit=0 means "the whole file".
-    """
     log_path = log_file.download()
     records = iter_records(log_path, limit=limit or None)
     miner, sequences, skipped = mine(records, make_config(sim_th=sim_th))
@@ -120,7 +116,8 @@ def prepare_dataset(
     cache=True,
     cache_version=CACHE_VERSION,
     retries=2,
-    requests=Resources(cpu="2", mem="4Gi"),
+    requests=Resources(cpu="1", mem="2Gi"),
+    limits=Resources(mem="6Gi"),
 )
 def train_model(
     train: pd.DataFrame,
@@ -131,7 +128,9 @@ def train_model(
     seed: int = 42,
 ) -> FlyteFile:
     """Vectorize and fit the Isolation Forest. Only `events` is used, never `label`.
+
     features: "counts" (raw event counts) or "tfidf" (TF-IDF + L2 normalization).
+
     retries=2: on the cluster a Pod can die for reasons unrelated to our code
     (node evicted, out of memory on a busy node), so Flyte retries the task.
     """
@@ -154,8 +153,6 @@ def train_model(
 @task(
     container_image=image,
     enable_deck=True,
-    # Our own decks + the task inputs/outputs and timing. The default also adds a
-    # "Dependencies" deck, which calls `pip list` (missing in uv environments).
     deck_fields=(DeckField.INPUT, DeckField.OUTPUT, DeckField.TIMELINE),
 )
 def evaluate_model(model: FlyteFile, test: pd.DataFrame, templates: pd.DataFrame) -> Metrics:

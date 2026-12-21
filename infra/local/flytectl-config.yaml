@@ -1,0 +1,9 @@
+# Client config for pyflyte and flytectl against the local k3d cluster.
+admin:
+  endpoint: dns:///localhost:30081
+  insecure: true
+console:
+  endpoint: http://localhost:30080
+logger:
+  show-source: true
+  level: 0
