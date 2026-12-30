@@ -20,6 +20,7 @@ mlruns/
 *.tfstate.*
 *.tfvars
 !example.tfvars
+*.tfplan
 
 .DS_Store
 .idea/
