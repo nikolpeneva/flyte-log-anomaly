@@ -31,6 +31,7 @@ from logad.data.hdfs import iter_records, load_labels
 from logad.features.dataset import attach_labels, split
 from logad.features.vectorize import EventCountVectorizer
 from logad.model.evaluate import evaluate
+from logad.model.export import ExportReport, benchmark, export_onnx
 from logad.model.train import ModelBundle, load_bundle, save_bundle, train_isolation_forest
 from logad.parsing.drain import make_config, mine, save_miner, sequences_frame, templates_frame
 
@@ -127,13 +128,6 @@ def train_model(
     contamination: str = "0.03",
     seed: int = 42,
 ) -> FlyteFile:
-    """Vectorize and fit the Isolation Forest. Only `events` is used, never `label`.
-
-    features: "counts" (raw event counts) or "tfidf" (TF-IDF + L2 normalization).
-
-    retries=2: on the cluster a Pod can die for reasons unrelated to our code
-    (node evicted, out of memory on a busy node), so Flyte retries the task.
-    """
     if features not in ("counts", "tfidf"):
         raise ValueError(f"features must be 'counts' or 'tfidf', got {features!r}")
     vectorizer = EventCountVectorizer(tfidf=features == "tfidf")
@@ -156,10 +150,7 @@ def train_model(
     deck_fields=(DeckField.INPUT, DeckField.OUTPUT, DeckField.TIMELINE),
 )
 def evaluate_model(model: FlyteFile, test: pd.DataFrame, templates: pd.DataFrame) -> Metrics:
-    """Score the test set and publish a Flyte Deck with the results.
-
-    Not cached on purpose: it is fast, and we always want a fresh Deck.
-    """
+    """Score the test set and publish a Flyte Deck with the results."""
     bundle = load_bundle(Path(model.download()))
     sequences = test["events"].tolist()
     result = evaluate(
@@ -190,6 +181,44 @@ def evaluate_model(model: FlyteFile, test: pd.DataFrame, templates: pd.DataFrame
     return Metrics(**result)
 
 
+@task(
+    container_image=image,
+    enable_deck=True,
+    deck_fields=(DeckField.INPUT, DeckField.OUTPUT, DeckField.TIMELINE),
+    requests=Resources(cpu="1", mem="2Gi"),
+)
+def export_model(model: FlyteFile, test: pd.DataFrame) -> tuple[FlyteFile, ExportReport]:
+    """Export to ONNX, verify it gives the same scores, and measure size and latency."""
+    joblib_path = Path(model.download())
+    bundle = load_bundle(joblib_path)
+    onnx_path = Path(current_context().working_directory) / "isolation_forest.onnx"
+    export_onnx(bundle, onnx_path)
+
+    report = benchmark(bundle, joblib_path, onnx_path, test["events"].tolist())
+    if report.label_agreement < 0.999:
+        raise ValueError(f"ONNX labels differ from scikit-learn: {report.label_agreement:.4%}")
+
+    rows = [
+        ("File size (KB)", report.joblib_kb, report.onnx_kb),
+        ("One block, p50 (ms)", report.sklearn_single_ms_p50, report.onnx_single_ms_p50),
+        ("One block, p95 (ms)", report.sklearn_single_ms_p95, report.onnx_single_ms_p95),
+        (
+            f"Batch of {report.batch_rows:,} (blocks/s)",
+            report.sklearn_batch_rows_per_s,
+            report.onnx_batch_rows_per_s,
+        ),
+    ]
+    table = pd.DataFrame(rows, columns=["", "scikit-learn (joblib)", "ONNX Runtime"])
+    Deck(
+        "ONNX export",
+        f"<h3>{report.n_trees} trees, {report.n_features} features</h3>"
+        + table.to_html(index=False)
+        + f"<p>Max score difference: {report.max_score_diff:.2e}<br>"
+        + f"Label agreement: {report.label_agreement:.4%}</p>",
+    )
+    return FlyteFile(str(onnx_path)), report
+
+
 @workflow
 def training_wf(
     log_file: FlyteFile,
@@ -202,8 +231,10 @@ def training_wf(
     max_samples: str = "auto",
     contamination: str = "0.03",
     seed: int = 42,
-) -> tuple[FlyteFile, FlyteFile, Metrics]:
-    """Raw logs -> trained model + metrics. Returns (model, drain3 state, metrics)."""
+) -> tuple[FlyteFile, FlyteFile, FlyteFile, Metrics, ExportReport]:
+    """Raw logs -> trained model + metrics + ONNX export.
+    Returns (model .joblib, model .onnx, drain3 state, metrics, export report).
+    """
     sequences, templates, drain_state = parse_logs(log_file=log_file, limit=limit, sim_th=sim_th)
     train, test = prepare_dataset(
         sequences=sequences, labels_file=labels_file, test_size=test_size, seed=seed
@@ -217,4 +248,5 @@ def training_wf(
         seed=seed,
     )
     metrics = evaluate_model(model=model, test=test, templates=templates)
-    return model, drain_state, metrics
+    onnx_model, export_report = export_model(model=model, test=test)
+    return model, onnx_model, drain_state, metrics, export_report

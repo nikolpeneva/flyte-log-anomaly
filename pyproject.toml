@@ -1,15 +1,18 @@
 [project]
 name = "logad"
 version = "0.1.0"
-description = "ML pipeline for security log anomaly detection, orchestrated with Flyte"
+description = "ML pipeline for anomaly detection in security logs, orchestrated with Flyte"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "drain3>=0.9.11",
     "flytekit>=1.16.11",
+    "onnx>=1.24.0",
+    "onnxruntime>=1.32.0",
     "pandas>=2.2",
     "pyarrow>=26.0.1",
     "scikit-learn>=1.9.1",
+    "skl2onnx>=1.21.0",
 ]
 
 [project.scripts]
@@ -17,6 +20,7 @@ logad-download = "logad.data.download:main"
 logad-summary = "logad.data.summary:main"
 logad-parse = "logad.parsing.cli:main"
 logad-train = "logad.model.cli:main"
+logad-export = "logad.model.export_cli:main"
 
 [dependency-groups]
 dev = [

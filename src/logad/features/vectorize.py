@@ -16,6 +16,10 @@ UNKNOWN = "unknown"  # name of the extra column for events never seen in trainin
 
 @dataclass
 class EventCountVectorizer:
+    """Fit/transform API in the style of scikit-learn.
+    tfidf - if True, apply TF-IDF weighting on top of the raw counts.
+    """
+
     tfidf: bool = False
     vocabulary: list[int] = field(default_factory=list)
     idf: np.ndarray | None = None
@@ -26,9 +30,10 @@ class EventCountVectorizer:
 
     def fit(self, sequences: Sequence[Sequence[int]]) -> EventCountVectorizer:
         """Learn the vocabulary (and IDF weights) from the training sequences."""
-        self.vocabulary = sorted({e for seq in sequences for e in seq})
+        self.vocabulary = sorted({int(e) for seq in sequences for e in seq})
         if self.tfidf:
             counts = self._count(sequences)
+
             n = counts.shape[0]
             df = (counts > 0).sum(axis=0)
             self.idf = (np.log((1 + n) / (1 + df)) + 1).astype(np.float32)

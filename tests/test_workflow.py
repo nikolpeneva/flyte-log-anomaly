@@ -46,7 +46,7 @@ def test_training_workflow_runs_end_to_end(tiny_dataset, monkeypatch):
     monkeypatch.setenv("FLYTE_LOCAL_CACHE_ENABLED", "false")
     log, csv = tiny_dataset
 
-    model, drain_state, metrics = training_wf(
+    model, onnx_model, drain_state, metrics, export_report = training_wf(
         log_file=str(log), labels_file=str(csv), contamination="0.1", n_estimators=50
     )
 
@@ -57,3 +57,5 @@ def test_training_workflow_runs_end_to_end(tiny_dataset, monkeypatch):
     assert metrics.recall == 1.0
     assert model.path.endswith(".joblib")
     assert drain_state.path.endswith(".bin")
+    assert onnx_model.path.endswith(".onnx")
+    assert export_report.label_agreement == 1.0
